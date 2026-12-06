@@ -1,0 +1,17 @@
+# Exemplo de serviço systemd (copie para /etc/systemd/system/ e ajuste caminhos/usuário).
+# Antes: pip install gunicorn  (dentro do venv)
+[Unit]
+Description=Servidor de temperaturas
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/monitor-temperatura/servidor
+Environment=API_KEY=troque-esta-chave
+ExecStart=/opt/monitor-temperatura/servidor/venv/bin/gunicorn -w 1 -b 0.0.0.0:5000 app:app
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target
+
+Environment=NTFY_TOPICO=wolf-monitor-temp101

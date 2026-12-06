@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitor de Temperatura</title>
+  <script src="{{ url_for('static', filename='chart.umd.js') }}"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f3f4f6; color: #111827; }
+    header { background: #111827; color: #fff; padding: 12px 24px; display: flex;
+             flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+    header h1 { margin: 0; font-size: 1.3rem; }
+    .barra { display: flex; gap: 8px; align-items: center; font-size: .85rem; }
+    select, button, input { font: inherit; }
+    select, button { padding: 6px 10px; border-radius: 6px; border: 1px solid #d1d5db; }
+    button { background: #2563eb; color: #fff; border-color: #2563eb; cursor: pointer; }
+    .btn-painel { background: #34d399; color: #06281d; font-weight: 600; text-decoration: none; padding: 8px 14px;
+                  border-radius: 8px; font-size: 14px; white-space: nowrap; }
+    .btn-painel:hover { background: #6ee7b7; }
+    button.sec { background: #fff; color: #111827; border-color: #d1d5db; }
+    main { padding: 24px; display: grid; gap: 16px;
+           grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+    .card { background: #fff; border-radius: 12px; padding: 16px; border-left: 6px solid #10b981;
+            box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+    .card.alto  { border-left-color: #dc2626; background: #fef2f2; }
+    .card.baixo { border-left-color: #2563eb; background: #eff6ff; }
+    .card.offline { border-left-color: #9ca3af; }
+    .card h2 { margin: 0 0 4px; font-size: 1rem; }
+    .temp { font-size: 2.6rem; font-weight: 700; margin: 8px 0; }
+    .status { font-size: .8rem; }
+    .on  { color: #059669; }
+    .off { color: #dc2626; }
+    .id, .quando { color: #6b7280; font-size: .75rem; }
+    .badge { display: inline-block; font-size: .72rem; font-weight: 600; padding: 2px 8px;
+             border-radius: 999px; margin-left: 6px; color: #fff; }
+    .badge.alto { background: #dc2626; } .badge.baixo { background: #2563eb; }
+    .stats { display: flex; gap: 14px; font-size: .78rem; color: #374151; margin: 6px 0; }
+    details.cfg { margin-top: 10px; font-size: .85rem; }
+    details.cfg summary { cursor: pointer; color: #2563eb; }
+    .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+    .grade label { display: flex; flex-direction: column; font-size: .75rem; color: #4b5563; }
+    .grade input { padding: 5px 6px; border: 1px solid #d1d5db; border-radius: 6px; }
+    .acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .msg { font-size: .78rem; }
+    .vazio { grid-column: 1 / -1; text-align: center; color: #6b7280; padding: 40px; }
+    section.eventos { padding: 0 24px 32px; }
+    section.eventos h2 { font-size: 1.05rem; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px;
+            overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.12); font-size: .85rem; }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e5e7eb; }
+    th { background: #f9fafb; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Monitor de Temperatura</h1>
+    <div class="barra">
+      <label for="periodo">Período:</label>
+      <select id="periodo">
+        <option value="1">1 hora</option>
+        <option value="6" selected>6 horas</option>
+        <option value="24">24 horas</option>
+        <option value="168">7 dias</option>
+        <option value="720">30 dias</option>
+      </select>
+      <a id="btnPainel" href="/painel" class="btn-painel">📊 Acessar Painel de Controle</a>
+      <button id="btnTeste" class="sec">🔔 Testar notificação</button>
+      <span id="msgTeste"></span>
+    </div>
+  </header>
+
+  <main id="painel"><div class="vazio">Aguardando dispositivos…</div></main>
+
+  <section class="eventos">
+    <h2>Histórico de eventos</h2>
+    <table>
+      <thead><tr><th>Quando</th><th>Dispositivo</th><th>Evento</th><th>Temperatura</th></tr></thead>
+      <tbody id="eventos"><tr><td colspan="4">Nenhum evento ainda.</td></tr></tbody>
+    </table>
+  </section>
+
+<script>
+const cards = {};   // id -> { el, grafico }
+const periodoSel = document.getElementById('periodo');
+
+try { const p = localStorage.getItem('periodo'); if (p) periodoSel.value = p; } catch (e) {}
+periodoSel.addEventListener('change', () => {
+  try { localStorage.setItem('periodo', periodoSel.value); } catch (e) {}
+  atualizar();
+});
+
+const fmt = v => (v === null || v === undefined) ? '--' : Number(v).toFixed(1);
+const num = s => (s.trim() === '' ? null : Number(s));
+const ROTULO_EVENTO = {
+  alto: '🔴 Acima do máximo', baixo: '🔵 Abaixo do mínimo', normal: '✅ Normalizou',
+  offline: '📡 Ficou offline', online: '📶 Voltou online'
+};
+
+function criarCard(d) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.innerHTML = `
+    <h2><span class="nome"></span><span class="badge" hidden></span></h2>
+    <div class="id"></div>
+    <div class="temp"></div>
+    <div class="status"></div>
+    <div class="quando"></div>
+    <div class="stats"></div>
+    <canvas height="120"></canvas>
+    <details class="cfg">
+      <summary>⚙️ Alertas</summary>
+      <div class="grade">
+        <label>Mínimo (°C)<input type="number" step="0.1" class="mn"></label>
+        <label>Máximo (°C)<input type="number" step="0.1" class="mx"></label>
+        <label>Histerese (°C)<input type="number" step="0.1" min="0" class="hi"></label>
+        <label>Intervalo entre avisos (min)<input type="number" step="1" min="0" class="cd"></label>
+      </div>
+      <div class="acoes">
+        <label><input type="checkbox" class="at"> Ativo</label>
+        <button class="salvar">Salvar</button>
+        <a class="csv" href="#">Exportar CSV</a>
+        <span class="msg"></span>
+      </div>
+    </details>`;
+  document.getElementById('painel').appendChild(el);
+
+  // valores iniciais do formulário (depois disso só o usuário altera)
+  const a = d.alerta;
+  el.querySelector('.mn').value = a.minimo ?? '';
+  el.querySelector('.mx').value = a.maximo ?? '';
+  el.querySelector('.hi').value = a.histerese;
+  el.querySelector('.cd').value = Math.round(a.cooldown / 60);
+  el.querySelector('.at').checked = a.ativo;
+
+  const grafico = new Chart(el.querySelector('canvas'), {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { data: [], borderColor: '#2563eb', pointRadius: 0, tension: .3 },
+      { data: [], borderColor: '#dc2626', borderDash: [6, 4], pointRadius: 0, borderWidth: 1 },
+      { data: [], borderColor: '#2563eb', borderDash: [6, 4], pointRadius: 0, borderWidth: 1 }
+    ] },
+    options: { plugins: { legend: { display: false } },
+               scales: { x: { ticks: { maxTicksLimit: 4 } } } }
+  });
+
+  el.querySelector('.salvar').addEventListener('click', async () => {
+    const msg = el.querySelector('.msg');
+    msg.textContent = 'Salvando…'; msg.style.color = '#6b7280';
+    try {
+      const r = await fetch('/api/alertas/' + encodeURIComponent(d.id), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          minimo: num(el.querySelector('.mn').value),
+          maximo: num(el.querySelector('.mx').value),
+          histerese: num(el.querySelector('.hi').value) ?? 1,
+          cooldown: Math.round((num(el.querySelector('.cd').value) ?? 10) * 60),
+          ativo: el.querySelector('.at').checked
+        })
+      });
+      const j = await r.json();
+      msg.textContent = j.ok ? 'Salvo ✔' : (j.erro || 'Erro');
+      msg.style.color = j.ok ? '#059669' : '#dc2626';
+      if (j.ok) atualizar();
+    } catch (e) { msg.textContent = 'Falha de rede'; msg.style.color = '#dc2626'; }
+  });
+
+  return { el, grafico };
+}
+
+function rotuloHora(ts, horas) {
+  const dt = new Date(ts * 1000);
+  const hora = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return horas > 24
+    ? dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + hora
+    : hora;
+}
+
+async function atualizarCard(d, horas) {
+  if (!cards[d.id]) cards[d.id] = criarCard(d);
+  const { el, grafico } = cards[d.id];
+  const a = d.alerta;
+
+  el.querySelector('.nome').textContent = d.nome;
+  el.querySelector('.id').textContent = d.id;
+  el.querySelector('.temp').textContent =
+    d.temperatura !== null ? d.temperatura.toFixed(1) + ' °C' : '--';
+  const st = el.querySelector('.status');
+  st.textContent = d.online ? '● online' : '● offline';
+  st.className = 'status ' + (d.online ? 'on' : 'off');
+  el.querySelector('.quando').textContent = d.ultima_leitura
+    ? 'Última leitura: ' + new Date(d.ultima_leitura * 1000).toLocaleString('pt-BR') : '';
+
+  el.classList.toggle('alto', a.estado === 'alto');
+  el.classList.toggle('baixo', a.estado === 'baixo');
+  el.classList.toggle('offline', !d.online);
+  const badge = el.querySelector('.badge');
+  badge.hidden = a.estado === 'normal';
+  badge.className = 'badge ' + a.estado;
+  badge.textContent = a.estado === 'alto' ? 'ALTA' : 'BAIXA';
+
+  const h = await (await fetch(
+    `/api/dispositivos/${encodeURIComponent(d.id)}/historico?horas=${horas}`)).json();
+  el.querySelector('.stats').textContent =
+    `Mín ${fmt(h.min)} °C · Máx ${fmt(h.max)} °C · Média ${fmt(h.media)} °C`;
+
+  grafico.data.labels = h.pontos.map(p => rotuloHora(p.ts, horas));
+  const linha = lim => lim === null ? [] : h.pontos.map(() => lim);
+  grafico.data.datasets[0].data = h.pontos.map(p => p.temperatura);
+  grafico.data.datasets[1].data = linha(a.maximo);
+  grafico.data.datasets[2].data = linha(a.minimo);
+  grafico.update('none');
+
+  el.querySelector('.csv').href =
+    `/api/dispositivos/${encodeURIComponent(d.id)}/exportar.csv?horas=${horas}`;
+}
+
+async function atualizarEventos() {
+  const lista = await (await fetch('/api/eventos?limite=30')).json();
+  const tb = document.getElementById('eventos');
+  tb.textContent = '';
+  if (!lista.length) {
+    const tr = tb.insertRow(); const td = tr.insertCell();
+    td.colSpan = 4; td.textContent = 'Nenhum evento ainda.';
+    return;
+  }
+  for (const e of lista) {
+    const tr = tb.insertRow();
+    tr.insertCell().textContent = new Date(e.ts * 1000).toLocaleString('pt-BR');
+    tr.insertCell().textContent = e.nome;
+    tr.insertCell().textContent = ROTULO_EVENTO[e.tipo] || e.tipo;
+    tr.insertCell().textContent = e.temperatura !== null ? e.temperatura.toFixed(1) + ' °C' : '—';
+  }
+}
+
+async function atualizar() {
+  try {
+    const horas = periodoSel.value;
+    const lista = await (await fetch('/api/dispositivos')).json();
+    if (lista.length) document.querySelector('.vazio')?.remove();
+    await Promise.all(lista.map(d => atualizarCard(d, horas)));
+    await atualizarEventos();
+  } catch (e) { console.error(e); }
+}
+
+document.getElementById('btnTeste').addEventListener('click', async () => {
+  const msg = document.getElementById('msgTeste');
+  msg.textContent = 'Enviando…';
+  try {
+    const j = await (await fetch('/api/alertas/teste', { method: 'POST' })).json();
+    msg.textContent = j.ok ? 'Enviada ✔'
+      : (j.configurado ? 'Falha ao enviar' : 'NTFY_TOPICO não configurado no servidor');
+  } catch (e) { msg.textContent = 'Falha de rede'; }
+  setTimeout(() => { msg.textContent = ''; }, 5000);
+});
+
+atualizar();
+setInterval(atualizar, 5000);
+</script>
+</body>
+</html>
