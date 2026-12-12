@@ -16,6 +16,10 @@ TM1637Display display(PIN_CLK, PIN_DIO);
 
 String deviceId;
 unsigned long ultimoCiclo = 0;
+unsigned long ultimoEnvio = 0;
+float ultimaEnviada = -1000;
+const unsigned long TEMPO_CONVERSAO_MS = 190;
+const unsigned long INTERVALO_MIN_ENVIO_MS = 500;
 
 String gerarId() {
   String mac = WiFi.macAddress();   // AA:BB:CC:DD:EE:FF
@@ -24,9 +28,16 @@ String gerarId() {
 }
 
 void mostrarTemperatura(float t) {
-  int valor = (int) round(t * 10.0f);              // 25.3 -> 253
-  // 0b00100000 acende o ponto decimal do 3º dígito (ex.: " 25.3")
-  display.showNumberDecEx(valor, 0b00100000, false, 4, 0);
+  int valor = (int) round(t);          // 25.7 -> 26
+  valor = constrain(valor, -9, 99);    // só há 2 dígitos para o número
+
+  const uint8_t grauC[] = {
+    SEG_A | SEG_B | SEG_F | SEG_G,     // º
+    SEG_A | SEG_D | SEG_E | SEG_F      // C
+  };
+
+  display.showNumberDec(valor, false, 2, 0);  // número nos dígitos 1 e 2
+  display.setSegments(grauC, 2, 2);           // "ºC" nos dígitos 3 e 4
 }
 
 void mostrarErro() {
@@ -34,26 +45,21 @@ void mostrarErro() {
   display.setSegments(err);
 }
 
-void conectarWiFi() {
+void manterWiFi() {
+  static unsigned long ultimaTentativa = 0;
   if (WiFi.status() == WL_CONNECTED) return;
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  unsigned long inicio = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - inicio < 10000) {
-    delay(250);
-  }
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("Wi-Fi conectado: " + WiFi.localIP().toString());
-  } else {
-    Serial.println("Wi-Fi indisponível (display continua funcionando)");
-  }
+  if (millis() - ultimaTentativa < 10000) return;
+  ultimaTentativa = millis();
+  WiFi.disconnect();
+  WiFi.begin(WIFI_SSID, WIFI_PASS);   // não espera conectar
 }
 
 bool enviarLeitura(float t) {
   if (WiFi.status() != WL_CONNECTED) return false;
 
   HTTPClient http;
-  http.setTimeout(5000);
+  http.setConnectTimeout(1000);
+  http.setTimeout(1500);
   http.begin(SERVER_URL);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", API_KEY);
@@ -72,20 +78,23 @@ void setup() {
   Serial.begin(115200);
   display.setBrightness(5);          // 0 a 7
   sensor.begin();
+  sensor.setResolution(10);          // passos de 0,25 C, ~190 ms por leitura
+  sensor.setWaitForConversion(false);
+  sensor.requestTemperatures();
 
   WiFi.mode(WIFI_STA);
   deviceId = gerarId();
   Serial.println("ID do dispositivo: " + deviceId);
-
-  conectarWiFi();
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
 }
 
 void loop() {
-  if (ultimoCiclo != 0 && millis() - ultimoCiclo < INTERVALO_MS) return;
-  ultimoCiclo = millis();
+  manterWiFi();
 
-  sensor.requestTemperatures();
+  if (millis() - ultimoCiclo < TEMPO_CONVERSAO_MS) return;
   float t = sensor.getTempCByIndex(0);
+  sensor.requestTemperatures();      // já inicia a próxima leitura
+  ultimoCiclo = millis();
 
   if (t == DEVICE_DISCONNECTED_C || t < -55 || t > 125) {
     Serial.println("Erro: sensor não encontrado");
@@ -93,9 +102,16 @@ void loop() {
     return;
   }
 
-  Serial.printf("Temperatura: %.2f C\n", t);
   mostrarTemperatura(t);             // o display funciona mesmo sem rede
 
-  conectarWiFi();                    // tenta reconectar se necessário
-  enviarLeitura(t);
+  // envia quando a temperatura muda; sem mudança, a cada INTERVALO_MS
+  unsigned long desdeEnvio = millis() - ultimoEnvio;
+  bool mudou = fabs(t - ultimaEnviada) >= 0.2f;
+  if (WiFi.status() == WL_CONNECTED &&
+      ((mudou && desdeEnvio >= INTERVALO_MIN_ENVIO_MS) || desdeEnvio >= INTERVALO_MS)) {
+    Serial.printf("Temperatura: %.2f C\n", t);
+    enviarLeitura(t);
+    ultimaEnviada = t;
+    ultimoEnvio = millis();
+  }
 }

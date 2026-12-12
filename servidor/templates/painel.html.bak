@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Painel · Histórico de temperatura</title>
+  <script src="{{ url_for('static', filename='chart.umd.js') }}"></script>
+  <style>
+    :root {
+      --bg: #0e1116; --panel: #141821; --linha: #222836; --linha2: #1a1f2b;
+      --txt: #e7e9ee; --mut: #8b93a3; --acc: #34d399; --alto: #f87171; --baixo: #60a5fa;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--txt);
+           font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+           font-variant-numeric: tabular-nums; overflow: hidden; }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+
+    .app { display: grid; grid-template-columns: 210px 272px 1fr; height: 100vh; }
+    .app.sem-lista { grid-template-columns: 210px 1fr; }
+    .app.sem-lista .side { display: none; }
+
+    /* ---- barra lateral única (navegação entre os sistemas) ---- */
+    .rail { background: var(--panel); border-right: 1px solid var(--linha); display: flex;
+            flex-direction: column; padding: 18px 10px; gap: 4px; }
+    .rail .marca { padding: 4px 12px 14px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+                   color: var(--mut); font-weight: 600; }
+    .rail button { display: flex; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 12px;
+                   border-radius: 10px; color: var(--mut); border: 0; background: none; text-align: left; font-size: 13.5px; }
+    .rail button:hover:not(:disabled) { background: #1b2130; color: var(--txt); }
+    .rail button.ativo { background: #17352b; color: var(--acc); }
+    .rail svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+                stroke-linecap: round; stroke-linejoin: round; }
+
+    /* ---- lista de equipamentos ---- */
+    .side { background: var(--panel); border-right: 1px solid var(--linha); display: flex;
+            flex-direction: column; min-height: 0; }
+    .side h2 { margin: 0; padding: 18px 16px 4px; font-size: 11px; letter-spacing: .12em;
+               text-transform: uppercase; color: var(--mut); font-weight: 600; }
+    .side .busca { margin: 8px 12px; padding: 8px 10px; background: var(--bg);
+                   border: 1px solid var(--linha); border-radius: 8px; width: calc(100% - 24px); outline: none; }
+    .side .busca:focus { border-color: #2c6b55; }
+    .linha-acoes { display: flex; justify-content: space-between; align-items: center;
+                   padding: 0 16px 8px; font-size: 12px; color: var(--mut); }
+    .linha-acoes button { background: none; border: 0; color: var(--mut); padding: 0 4px; }
+    .linha-acoes button:hover { color: var(--txt); }
+    #lista { list-style: none; margin: 0; padding: 0 8px 12px; overflow: auto; flex: 1; }
+    .eq { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; }
+    .eq:hover { background: #1a1f2b; }
+    .eq input { position: absolute; opacity: 0; pointer-events: none; }
+    .chip { width: 14px; height: 14px; border-radius: 4px; border: 2px solid var(--c);
+            flex: none; transition: background .12s; }
+    .eq input:checked + .chip { background: var(--c); }
+    .eq input:focus-visible + .chip { outline: 2px solid #fff; outline-offset: 2px; }
+    .txt { flex: 1; min-width: 0; }
+    .txt .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .txt .i { font-size: 11px; color: var(--mut); }
+    .val { font-weight: 600; font-size: 13px; }
+    .val.alto { color: var(--alto); } .val.baixo { color: var(--baixo); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #4b5365; flex: none; }
+    .dot.on { background: var(--acc); }
+    .nada { padding: 20px 12px; color: var(--mut); font-size: 13px; text-align: center; }
+
+    /* ---- conteúdo ---- */
+    .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 18px 22px 16px; gap: 12px; }
+    .topo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+    .topo h1 { margin: 0; font-size: 18px; font-weight: 600; margin-right: auto; }
+    .topo h1 small { display: block; font-size: 12px; color: var(--mut); font-weight: 400; margin-top: 2px; }
+    .grupo { display: flex; align-items: center; gap: 8px; }
+    .grupo > span { font-size: 11px; color: var(--mut); text-transform: uppercase; letter-spacing: .08em; }
+    .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--linha);
+           border-radius: 9px; padding: 2px; }
+    .seg button { border: 0; background: none; padding: 5px 11px; border-radius: 7px; color: var(--mut); font-size: 13px; }
+    .seg button:hover { color: var(--txt); }
+    .seg button.on { background: #1f2635; color: var(--txt); box-shadow: inset 0 0 0 1px #2d3548; }
+    .btn { background: var(--panel); border: 1px solid var(--linha); border-radius: 9px;
+           padding: 6px 12px; display: inline-flex; gap: 8px; align-items: center; }
+    .btn:hover { border-color: #33405a; }
+    .btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+               stroke-linecap: round; stroke-linejoin: round; }
+    .chk { display: inline-flex; align-items: center; gap: 6px; color: var(--mut); font-size: 13px; cursor: pointer; }
+    .chk input { accent-color: var(--acc); }
+    #menu { display: none; }
+
+    .info { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; color: var(--mut); font-size: 12px; min-height: 18px; }
+    .info b { color: var(--txt); font-weight: 500; }
+    .legenda { display: flex; flex-wrap: wrap; gap: 8px; }
+    .lg { display: flex; align-items: center; gap: 10px; background: var(--panel);
+          border: 1px solid var(--linha); border-radius: 10px; padding: 7px 12px; font-size: 12px; color: var(--mut); }
+    .lg i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+    .lg strong { color: var(--txt); font-size: 13px; font-weight: 600; }
+    .lg em { font-style: normal; color: var(--txt); }
+
+    .grafico { position: relative; flex: 1; min-height: 160px; background: var(--panel);
+               border: 1px solid var(--linha); border-radius: 12px; padding: 12px 8px 4px 12px; }
+    .grafico .cw { position: absolute; inset: 12px 8px 4px 12px; touch-action: pan-y; }
+    .un { position: absolute; top: 8px; right: 14px; font-size: 11px; color: var(--mut); z-index: 2; }
+    .vazio { position: absolute; inset: 0; display: grid; place-items: center; color: var(--mut);
+             text-align: center; padding: 20px; z-index: 1; pointer-events: none; }
+    .tip { position: absolute; z-index: 5; pointer-events: none; background: rgba(10,12,17,.94);
+           border: 1px solid #2a3144; border-radius: 10px; padding: 9px 11px; min-width: 170px;
+           box-shadow: 0 8px 24px rgba(0,0,0,.45); font-size: 12px; }
+    .tip .th { color: var(--mut); margin-bottom: 6px; }
+    .tip .tr { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+    .tip .pt { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .tip .tn { flex: 1; color: #c9cedb; white-space: nowrap; }
+    .tip .tv { font-weight: 600; }
+    .tip .tf { color: var(--mut); font-size: 11px; margin-left: 4px; }
+
+    .nav { position: relative; height: 92px; background: var(--panel); border: 1px solid var(--linha);
+           border-radius: 12px; padding: 6px 12px 2px; user-select: none; touch-action: none; }
+    .nav .cw { position: absolute; inset: 6px 12px 2px; }
+    .nav .ov { position: absolute; inset: 6px 12px 2px; pointer-events: none; }
+    .nav .sh { position: absolute; background: rgba(8,10,14,.55); }
+    .nav .jan { position: absolute; border: 1px solid #3a8f74; background: rgba(52,211,153,.08);
+                border-radius: 4px; cursor: grab; pointer-events: auto; }
+    .nav .jan:active { cursor: grabbing; }
+    .nav .h { position: absolute; top: 0; bottom: 0; width: 10px; cursor: ew-resize; pointer-events: auto; }
+    .nav .h::after { content: ""; position: absolute; top: 50%; left: 3px; width: 4px; height: 20px;
+                     transform: translateY(-50%); border-radius: 3px; background: #3a8f74; }
+    .nav .he { left: -6px; } .nav .hd { right: -6px; }
+
+    .vista { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; position: relative; }
+    .vista[hidden], .grupo[hidden] { display: none; }
+    .sel { background: var(--panel); border: 1px solid var(--linha); border-radius: 9px; padding: 6px 10px; color: var(--txt); max-width: 220px; }
+    .heatwrap { position: relative; flex: 1; min-height: 0; background: var(--panel); border: 1px solid var(--linha);
+                border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+    #heat { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 3px; align-content: start; }
+    #heat .hl { font-size: 11px; color: var(--mut); display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #heat .hl.top { justify-content: center; }
+    #heat .hl.eq { justify-content: flex-end; padding-right: 8px; }
+    #heat .c { border-radius: 4px; min-height: 22px; display: grid; place-items: center; font-size: 11px; color: rgba(0,0,0,.72);
+               font-weight: 600; }
+    #heat .c.vz { background: #1a1f2b; }
+    #heat .c:hover { outline: 2px solid #fff; outline-offset: -1px; }
+    .escala { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--mut); justify-content: center; }
+    .escala i { width: 260px; max-width: 40%; height: 10px; border-radius: 5px;
+                background: linear-gradient(90deg, #3b82f6, #22d3ee, #34d399, #fbbf24, #f87171); }
+    .escala .u { margin-left: 8px; }
+    .monscroll { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+    .cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+    .mvazio { grid-column: 1 / -1; text-align: center; color: var(--mut); padding: 40px; }
+    .mcard { background: var(--panel); border: 1px solid var(--linha); border-left: 4px solid var(--acc);
+             border-radius: 12px; padding: 14px 16px; }
+    .mcard.alto { border-left-color: var(--alto); background: #1d1517; }
+    .mcard.baixo { border-left-color: var(--baixo); background: #131a27; }
+    .mcard.offline { border-left-color: #4b5365; }
+    .mcard h3 { margin: 0; font-size: 15px; font-weight: 600; }
+    .mcard .id, .mcard .quando { color: var(--mut); font-size: 11px; }
+    .mcard .temp { font-size: 38px; font-weight: 700; margin: 6px 0 2px; }
+    .mcard .status { font-size: 12px; } .mcard .status.on { color: var(--acc); } .mcard .status.off { color: var(--alto); }
+    .mcard .stats { font-size: 12px; color: var(--mut); margin: 6px 0 8px; }
+    .mcard .mc { position: relative; height: 120px; }
+    .badge { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+             margin-left: 8px; color: #fff; vertical-align: middle; }
+    .badge.alto { background: #dc2626; } .badge.baixo { background: #2563eb; }
+    .badge[hidden] { display: none; }
+    details.cfg { margin-top: 10px; font-size: 13px; }
+    details.cfg summary { cursor: pointer; color: var(--acc); }
+    .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+    .grade label { display: flex; flex-direction: column; font-size: 11px; color: var(--mut); gap: 3px; }
+    .grade input[type=number] { padding: 6px 8px; background: var(--bg); border: 1px solid var(--linha); border-radius: 7px; outline: none; }
+    .grade input[type=number]:focus { border-color: #2c6b55; }
+    .acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+    .acoes a { color: var(--mut); }
+    .acoes .msg { font-size: 12px; }
+    .btn.pri { background: #17352b; border-color: #2c6b55; color: var(--acc); }
+    h2.sec { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut); margin: 24px 0 10px; font-weight: 600; }
+    table.ev { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--linha);
+               border-radius: 12px; overflow: hidden; font-size: 13px; }
+    table.ev th { text-align: left; color: var(--mut); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+    table.ev th, table.ev td { padding: 9px 14px; border-bottom: 1px solid var(--linha2); }
+    table.ev tr:last-child td { border-bottom: 0; }
+    @media (max-width: 900px) {
+      .app, .app.sem-lista { grid-template-columns: 52px 1fr; }
+      .rail { padding: 14px 6px; } .rail .rt, .rail .marca { display: none; } .rail button { justify-content: center; padding: 0; }
+      .side { position: fixed; z-index: 20; left: 52px; top: 0; bottom: 0; width: 280px;
+              transform: translateX(-120%); transition: transform .18s; box-shadow: 8px 0 30px rgba(0,0,0,.5); }
+      .side.aberta { transform: none; }
+      #menu, #menu2 { display: inline-flex !important; }
+      .main { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+<div class="app sem-lista">
+
+  <nav class="rail" aria-label="Sistemas">
+    <div class="marca">Sistemas</div>
+    <button data-v="mon" class="ativo" title="Monitor e alertas">
+      <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg><span class="rt">Monitor e alertas</span>
+    </button>
+    <button data-v="hist" title="Histórico de temperatura">
+      <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><polyline points="7 15 11 10 14 13 20 6"/></svg><span class="rt">Histórico</span>
+    </button>
+    <button data-v="heat" title="Mapa de calor">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="rt">Mapa de calor</span>
+    </button>
+  </nav>
+
+  <aside class="side" id="side">
+    <h2>Equipamentos</h2>
+    <input class="busca" id="busca" type="search" placeholder="Buscar…" aria-label="Buscar equipamento">
+    <div class="linha-acoes">
+      <span id="contagem"></span>
+      <span><button id="todos">Todos</button>·<button id="nenhum">Nenhum</button></span>
+    </div>
+    <ul id="lista"></ul>
+  </aside>
+
+  <main class="main">
+   <div class="vista" id="viewMon">
+    <header class="topo">
+      <h1>Monitor e alertas<small>Situação atual, limites de alerta e registro de eventos</small></h1>
+      <div class="grupo"><span>Período</span>
+        <select class="sel" id="monPer">
+          <option value="1">1 hora</option><option value="6" selected>6 horas</option><option value="24">24 horas</option>
+          <option value="168">7 dias</option><option value="720">30 dias</option>
+        </select>
+      </div>
+      <button class="btn" id="monTeste">🔔 Testar notificação</button><span class="info" id="monMsg"></span>
+    </header>
+    <div class="monscroll">
+      <div class="cards" id="monCards"><div class="mvazio">Aguardando dispositivos…</div></div>
+      <h2 class="sec">Registro de eventos</h2>
+      <table class="ev">
+        <thead><tr><th>Quando</th><th>Dispositivo</th><th>Evento</th><th>Temperatura</th></tr></thead>
+        <tbody id="monEv"><tr><td colspan="4">Nenhum evento ainda.</td></tr></tbody>
+      </table>
+    </div>
+   </div>
+
+   <div class="vista" id="viewHist" hidden>
+    <header class="topo">
+      <button class="btn" id="menu" aria-label="Equipamentos">☰</button>
+      <h1>Histórico de temperatura<small id="faixa"></small></h1>
+      <div class="grupo"><span>Valor</span>
+        <div class="seg" id="segValor">
+          <button data-v="med" class="on">Média</button><button data-v="max">Máx</button><button data-v="min">Mín</button>
+        </div>
+      </div>
+      <div class="grupo"><span>Resolução</span>
+        <div class="seg" id="segUn">
+          <button data-u="auto" class="on">Auto</button><button data-u="minuto">Min</button>
+          <button data-u="hora">Hora</button><button data-u="dia">Dia</button><button data-u="mes">Mês</button>
+        </div>
+      </div>
+      <div class="grupo"><span>Período</span>
+        <div class="seg" id="segPeriodo">
+          <button data-h="1">1h</button><button data-h="6">6h</button><button data-h="24" class="on">24h</button>
+          <button data-h="168">7d</button><button data-h="720">30d</button><button data-h="0">Tudo</button>
+        </div>
+      </div>
+      <label class="chk"><input type="checkbox" id="chkLim" checked> Limites</label>
+      <button class="btn" id="btnExp" title="Baixar CSV (abre no Excel)">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>CSV
+      </button>
+    </header>
+
+    <div class="info"><span id="resolucao"></span></div>
+    <div class="legenda" id="legenda"></div>
+
+    <div class="grafico">
+      <div class="un">°C</div>
+      <div class="vazio" id="vazio"></div>
+      <div class="cw"><canvas id="cv"></canvas></div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+
+    <div class="nav" id="nav" title="Arraste a janela ou as bordas para escolher o período">
+      <div class="cw"><canvas id="cvNav"></canvas></div>
+      <div class="ov">
+        <div class="sh" id="shE"></div>
+        <div class="sh" id="shD"></div>
+        <div class="jan" id="jan"><i class="h he" data-m="e"></i><i class="h hd" data-m="d"></i></div>
+      </div>
+    </div>
+   </div>
+
+   <div class="vista" id="viewHeat" hidden>
+    <header class="topo">
+      <button class="btn" id="menu2" aria-label="Equipamentos" style="display:none">☰</button>
+      <h1>Mapa de calor<small id="heatSub"></small></h1>
+      <div class="grupo"><span>Visão</span>
+        <div class="seg" id="segHeatModo">
+          <button data-m="equip" class="on">Equipamentos × hora</button><button data-m="dias">Dias × hora</button>
+        </div>
+      </div>
+      <div class="grupo" id="grpHeatEq" hidden><span>Equipamento</span>
+        <select class="sel" id="heatEq"></select>
+      </div>
+      <div class="grupo"><span>Período</span>
+        <div class="seg" id="segHeatPer">
+          <button data-d="7">7d</button><button data-d="30" class="on">30d</button><button data-d="60">60d</button>
+        </div>
+      </div>
+    </header>
+    <div class="heatwrap">
+      <div class="vazio" id="heatVazio"></div>
+      <div id="heat"></div>
+      <div class="escala"><span id="hMin"></span><i></i><span id="hMax"></span><span class="u">°C · média por hora</span></div>
+    </div>
+    <div class="tip" id="tipH" hidden></div>
+   </div>
+  </main>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ================= constantes e utilidades ================= */
+const CORES = ['#34d399', '#f87171', '#60a5fa', '#fbbf24', '#a78bfa', '#f472b6', '#22d3ee', '#a3e635'];
+const MUTED = '#8b93a3';
+const IDX = { med: 1, min: 2, max: 3 };            // posição no ponto [t, média, mín, máx]
+const ROTULO_UN = { minuto: 'minuto', hora: 'hora', dia: 'dia', mes: 'mês' };
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MIN = 60e3, H = 3600e3, D = 86400e3;
+const PASSOS = [MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 7 * D, 14 * D];
+
+const $ = s => document.querySelector(s);
+const p2 = n => String(n).padStart(2, '0');
+const fData = ms => { const d = new Date(ms); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const fHora = ms => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const fDH = ms => `${fData(ms)} ${fHora(ms)}`;
+const n1 = v => Number(v).toFixed(1);
+function el(tag, cls, texto) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (texto !== undefined) e.textContent = texto;
+  return e;
+}
+function guardar(k, v) { try { localStorage.setItem('painel.' + k, JSON.stringify(v)); } catch (e) {} }
+function ler(k, padrao) { try { const v = localStorage.getItem('painel.' + k); return v === null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
+
+/* ================= estado ================= */
+const E = {
+  disp: [], cores: {}, sel: new Set(), busca: '',
+  valor: ler('valor', 'med'), unidade: 'auto', limites: ler('limites', true),
+  de: 0, ate: 0, preset: 24, seguindo: true,
+  totalMin: null, navMin: null, navMax: null,
+  dados: null, series: [], hover: null, iniciado: false,
+};
+
+/* ================= eixo de tempo ================= */
+function gerarTicks(min, max, alvo) {
+  const span = max - min;
+  const passo = PASSOS.find(p => span / p <= alvo);
+  if (!passo) {                                       // escala de meses
+    const meses = Math.max(1, Math.ceil(span / (30.4 * D) / alvo));
+    const d = new Date(min); d.setDate(1); d.setHours(0, 0, 0, 0);
+    if (d.getTime() < min) d.setMonth(d.getMonth() + 1);
+    const out = [];
+    while (d.getTime() <= max) { out.push(d.getTime()); d.setMonth(d.getMonth() + meses); }
+    return { ticks: out, passo: 'mes' };
+  }
+  const off = new Date(min).getTimezoneOffset() * MIN;            // alinha ao horário local
+  const out = [];
+  for (let t = Math.ceil((min - off) / passo) * passo + off; t <= max; t += passo) out.push(t);
+  return { ticks: out, passo };
+}
+function rotuloTick(v, passo) {
+  const d = new Date(v);
+  if (passo === 'mes') return `${MESES[d.getMonth()]}/${String(d.getFullYear()).slice(2)}`;
+  if (passo >= D || (d.getHours() === 0 && d.getMinutes() === 0)) return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}`;
+  return fHora(v);
+}
+function escalaTempo(alvo, extra) {
+  let passoAtual = H;
+  return Object.assign({
+    type: 'linear', bounds: 'data',
+    afterBuildTicks(sc) {
+      const r = gerarTicks(sc.min, sc.max, alvo);
+      passoAtual = r.passo;
+      sc.ticks = r.ticks.map(value => ({ value }));
+    },
+    ticks: { autoSkip: false, maxRotation: 0, color: MUTED, font: { size: 11 }, callback: v => rotuloTick(v, passoAtual) },
+    grid: { display: false }, border: { display: false },
+  }, extra);
+}
+
+/* ================= gráfico principal ================= */
+const plugCross = {
+  id: 'cross',
+  afterDatasetsDraw(c) {
+    const h = E.hover; if (!h) return;
+    const { ctx, chartArea: a, scales: { x, y } } = c;
+    const px = x.getPixelForValue(h.x);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(231,233,238,.3)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
+    for (const it of h.itens) {
+      ctx.fillStyle = it.cor; ctx.strokeStyle = '#141821'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, y.getPixelForValue(it.y), 4, 0, 7); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  },
+};
+const cv = $('#cv');
+const chart = new Chart(cv, {
+  type: 'line',
+  data: { datasets: [] },
+  options: {
+    responsive: true, maintainAspectRatio: false, animation: false, parsing: false, events: [],
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+    layout: { padding: { top: 14, right: 2 } },
+    scales: {
+      x: escalaTempo(9),
+      y: { position: 'right', grace: '8%', grid: { color: '#1c212c' }, border: { display: false },
+           ticks: { color: MUTED, maxTicksLimit: 8, font: { size: 11 } } },
+    },
+  },
+  plugins: [plugCross],
+});
+
+function maisProximo(pts, x) {                       // busca binária em pts ordenados por tempo
+  let lo = 0, hi = pts.length - 1;
+  if (hi < 0) return null;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] < x) lo = m; else hi = m; }
+  return Math.abs(pts[lo][0] - x) <= Math.abs(pts[hi][0] - x) ? pts[lo] : pts[hi];
+}
+function cabecalho(ms) {
+  const un = E.dados ? E.dados.unidade : 'minuto';
+  if (un === 'dia') return fData(ms);
+  if (un === 'mes') { const d = new Date(ms); return `${MESES[d.getMonth()]}/${d.getFullYear()}`; }
+  return fDH(ms);
+}
+function limparHover() {
+  if (!E.hover && $('#tip').hidden) return;
+  E.hover = null; $('#tip').hidden = true; chart.draw();
+}
+cv.addEventListener('pointermove', ev => {
+  if (!E.series.length) return;
+  const r = cv.getBoundingClientRect(), a = chart.chartArea;
+  const px = ev.clientX - r.left, py = ev.clientY - r.top;
+  if (px < a.left || px > a.right || py < a.top || py > a.bottom) { limparHover(); return; }
+  const xv = chart.scales.x.getValueForPixel(px);
+  const tol = (E.dados ? E.dados.bucket : 60) * 1500;
+  const idx = IDX[E.valor], itens = [];
+  for (const s of E.series) {
+    const p = maisProximo(s.pts, xv);
+    if (p && Math.abs(p[0] - xv) <= tol) itens.push({ cor: s.cor, nome: s.nome, y: p[idx], mn: p[2], mx: p[3], x: p[0] });
+  }
+  if (!itens.length) { limparHover(); return; }
+  E.hover = { x: itens[0].x, itens };
+  chart.draw();
+
+  const tip = $('#tip'); tip.textContent = '';
+  tip.append(el('div', 'th', cabecalho(itens[0].x)));
+  for (const it of itens) {
+    const row = el('div', 'tr'), dot = el('i', 'pt');
+    dot.style.background = it.cor;
+    row.append(dot, el('span', 'tn', it.nome), el('b', 'tv', n1(it.y) + ' °C'));
+    if (E.valor === 'med' && it.mx - it.mn >= 0.1) row.append(el('span', 'tf', `${n1(it.mn)}–${n1(it.mx)}`));
+    tip.append(row);
+  }
+  tip.hidden = false;
+  const box = tip.parentElement.getBoundingClientRect();
+  const x = ev.clientX - box.left, y = ev.clientY - box.top, w = tip.offsetWidth, h = tip.offsetHeight;
+  let L = x + 16; if (L + w > box.width - 6) L = x - w - 16;
+  tip.style.left = Math.max(4, L) + 'px';
+  tip.style.top = Math.min(Math.max(y - h / 2, 4), box.height - h - 4) + 'px';
+});
+cv.addEventListener('pointerleave', limparHover);
+
+function construirSeries() {
+  E.series = [];
+  if (!E.dados) return;
+  for (const id of E.sel) {
+    const s = E.dados.series[id]; if (!s) continue;
+    E.series.push({ id, nome: s.nome, cor: E.cores[id], pts: s.pontos.map(p => [p[0] * 1000, p[1], p[2], p[3]]) });
+  }
+}
+function desenhar() {
+  const bucketMs = (E.dados ? E.dados.bucket : 60) * 1000, idx = IDX[E.valor];
+  const ds = [];
+  for (const s of E.series) {
+    const data = []; let prev = null;
+    for (const p of s.pts) {
+      if (prev !== null && p[0] - prev > bucketMs * 3) data.push({ x: prev + bucketMs, y: null });   // quebra a linha em falhas
+      data.push({ x: p[0], y: p[idx] }); prev = p[0];
+    }
+    ds.push({ label: s.nome, data, borderColor: s.cor, backgroundColor: s.cor, borderWidth: 1.6,
+              pointRadius: s.pts.length < 3 ? 3 : 0, tension: 0, spanGaps: false });
+  }
+  if (E.limites) {
+    for (const id of E.sel) {
+      const d = E.disp.find(x => x.id === id);
+      if (!d || !d.alerta || !d.alerta.ativo) continue;
+      for (const lim of [d.alerta.maximo, d.alerta.minimo]) {
+        if (lim === null || lim === undefined) continue;
+        ds.push({ label: '', data: [{ x: E.de * 1000, y: lim }, { x: E.ate * 1000, y: lim }],
+                  borderColor: E.cores[id] + '99', borderDash: [6, 5], borderWidth: 1, pointRadius: 0 });
+      }
+    }
+  }
+  chart.data.datasets = ds;
+  chart.options.scales.x.min = E.de * 1000;
+  chart.options.scales.x.max = E.ate * 1000;
+  E.hover = null; $('#tip').hidden = true;
+  chart.update('none');
+
+  const vazio = $('#vazio');
+  if (!E.sel.size) vazio.textContent = 'Selecione equipamentos na lista para ver o histórico.';
+  else if (!E.series.some(s => s.pts.length)) vazio.textContent = 'Sem dados neste período.';
+  else vazio.textContent = '';
+  desenharLegenda();
+  atualizarRotulos();
+}
+function desenharLegenda() {
+  const box = $('#legenda'); box.textContent = '';
+  for (const s of E.series) {
+    const d = E.disp.find(x => x.id === s.id);
+    const lg = el('div', 'lg'), c = el('i');
+    c.style.background = s.cor;
+    lg.append(c, el('strong', '', s.nome));
+    if (d && d.temperatura !== null) lg.append(document.createTextNode('agora '), el('em', '', n1(d.temperatura) + '°'));
+    if (s.pts.length) {
+      const mn = Math.min(...s.pts.map(p => p[2])), mx = Math.max(...s.pts.map(p => p[3]));
+      const md = s.pts.reduce((t, p) => t + p[1], 0) / s.pts.length;
+      lg.append(document.createTextNode('mín '), el('em', '', n1(mn)),
+                document.createTextNode('méd '), el('em', '', n1(md)),
+                document.createTextNode('máx '), el('em', '', n1(mx)));
+    }
+    box.append(lg);
+  }
+}
+function atualizarRotulos() {
+  $('#faixa').textContent = `${fDH(E.de * 1000)}  —  ${fDH(E.ate * 1000)}`;
+  $('#resolucao').textContent = E.dados ? `Resolução: ${ROTULO_UN[E.dados.unidade]}${E.unidade === 'auto' ? ' (auto)' : ''}` : '';
+  document.querySelectorAll('#segPeriodo button').forEach(b => b.classList.toggle('on', E.preset !== null && Number(b.dataset.h) === E.preset));
+}
+
+/* ================= carga de dados ================= */
+let reqId = 0;
+function params(extra) {
+  return new URLSearchParams(Object.assign({
+    ids: [...E.sel].join(','), de: Math.floor(E.de), ate: Math.ceil(E.ate), unidade: E.unidade,
+  }, extra));
+}
+async function carregar() {
+  const meu = ++reqId;
+  if (!E.sel.size) { E.dados = null; construirSeries(); desenhar(); return; }
+  try {
+    const j = await (await fetch('/api/historico?' + params())).json();
+    if (meu !== reqId) return;                       // chegou uma resposta mais nova
+    E.dados = j; construirSeries(); desenhar();
+  } catch (e) { console.error(e); $('#vazio').textContent = 'Falha ao carregar os dados.'; }
+}
+let timerCarga = null;
+function agendarCarga() { clearTimeout(timerCarga); timerCarga = setTimeout(carregar, 280); }
+
+/* ================= navegador (miniatura + janela) ================= */
+let navChart = null;
+navChart = new Chart($('#cvNav'), {
+  type: 'line', data: { datasets: [] },
+  options: {
+    responsive: true, maintainAspectRatio: false, animation: false, parsing: false, events: [],
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+    scales: { x: escalaTempo(8), y: { display: false, grace: '10%' } },
+    onResize: () => posicionarJanela(),
+  },
+});
+async function carregarNav() {
+  const agora = Math.floor(Date.now() / 1000);
+  try {
+    const r = await (await fetch('/api/intervalo')).json();
+    E.totalMin = r.min;
+    E.navMin = Math.min(r.min !== null ? r.min : agora - 86400, E.de);
+    E.navMax = agora;
+    navChart.options.scales.x.min = E.navMin * 1000;
+    navChart.options.scales.x.max = E.navMax * 1000;
+    let ds = [];
+    if (E.sel.size) {
+      const un = (agora - E.navMin) <= 60 * 86400 ? 'hora' : 'dia';
+      const j = await (await fetch('/api/historico?' + params({ de: Math.floor(E.navMin), ate: agora, unidade: un }))).json();
+      const gap = j.bucket * 3000;
+      for (const id of E.sel) {
+        const s = j.series[id]; if (!s) continue;
+        const data = []; let prev = null;
+        for (const p of s.pontos) {
+          if (prev !== null && p[0] * 1000 - prev > gap) data.push({ x: prev + j.bucket * 1000, y: null });
+          data.push({ x: p[0] * 1000, y: p[1] }); prev = p[0] * 1000;
+        }
+        ds.push({ data, borderColor: E.cores[id] + 'cc', borderWidth: 1, pointRadius: 0, tension: 0 });
+      }
+    }
+    navChart.data.datasets = ds;
+    navChart.update('none');
+    posicionarJanela();
+  } catch (e) { console.error(e); }
+}
+function posicionarJanela() {
+  if (!navChart) return;
+  const sx = navChart.scales.x, a = navChart.chartArea;
+  if (!sx || !a || E.navMin === null) return;
+  const l = Math.max(sx.left, sx.getPixelForValue(E.de * 1000));
+  const r = Math.min(sx.right, sx.getPixelForValue(E.ate * 1000));
+  const top = a.top, alt = a.bottom - a.top;
+  const jan = $('#jan'), e = $('#shE'), d = $('#shD'), W = $('#nav .ov').clientWidth;
+  Object.assign(jan.style, { left: l + 'px', width: Math.max(r - l, 4) + 'px', top: top + 'px', height: alt + 'px' });
+  Object.assign(e.style, { left: sx.left + 'px', width: Math.max(l - sx.left, 0) + 'px', top: top + 'px', height: alt + 'px' });
+  Object.assign(d.style, { left: r + 'px', width: Math.max(sx.right - r, 0) + 'px', top: top + 'px', height: alt + 'px' });
+}
+let arr = null;
+function iniciarArrasto(modo, ev) {
+  ev.preventDefault(); ev.stopPropagation();
+  arr = { modo, x0: ev.clientX, de0: E.de * 1000, ate0: E.ate * 1000 };
+  document.addEventListener('pointermove', mover);
+  document.addEventListener('pointerup', soltar, { once: true });
+}
+function mover(ev) {
+  const sx = navChart.scales.x, minJ = 5 * MIN;
+  const dx = (ev.clientX - arr.x0) * (sx.max - sx.min) / (sx.right - sx.left);
+  let de = arr.de0, ate = arr.ate0;
+  if (arr.modo === 'mov') {
+    const w = ate - de; de = Math.min(Math.max(de + dx, sx.min), sx.max - w); ate = de + w;
+  } else if (arr.modo === 'e') de = Math.min(Math.max(de + dx, sx.min), ate - minJ);
+  else ate = Math.max(Math.min(ate + dx, sx.max), de + minJ);
+  E.de = de / 1000; E.ate = ate / 1000; E.preset = null;
+  posicionarJanela(); atualizarRotulos(); agendarCarga();
+}
+function soltar() {
+  document.removeEventListener('pointermove', mover);
+  E.seguindo = E.ate >= E.navMax - 60;               // encostou no "agora": volta a acompanhar ao vivo
+  arr = null; carregar();
+}
+$('#jan').addEventListener('pointerdown', ev => iniciarArrasto(ev.target.dataset.m || 'mov', ev));
+$('#nav').addEventListener('pointerdown', ev => {    // clique fora da janela: centraliza ali
+  if (ev.target.closest('#jan')) return;
+  const sx = navChart.scales.x, r = $('#nav .ov').getBoundingClientRect();
+  const alvo = sx.getValueForPixel(ev.clientX - r.left), w = (E.ate - E.de) * 1000;
+  let de = Math.min(Math.max(alvo - w / 2, sx.min), sx.max - w);
+  E.de = de / 1000; E.ate = (de + w) / 1000; E.preset = null; E.seguindo = E.ate >= E.navMax - 60;
+  posicionarJanela(); atualizarRotulos(); carregar();
+});
+
+/* ================= lista de equipamentos ================= */
+function renderLista() {
+  const ul = $('#lista'), q = E.busca.trim().toLowerCase();
+  ul.textContent = '';
+  const itens = E.disp.filter(d => !q || d.nome.toLowerCase().includes(q) || d.id.toLowerCase().includes(q));
+  $('#contagem').textContent = `${E.sel.size} de ${E.disp.length} selecionados`;
+  if (!itens.length) { ul.append(el('li', 'nada', E.disp.length ? 'Nenhum resultado.' : 'Aguardando equipamentos…')); return; }
+  for (const d of itens) {
+    const li = el('li'), lab = el('label', 'eq'), cb = el('input'), chip = el('span', 'chip');
+    lab.style.setProperty('--c', E.cores[d.id]);
+    cb.type = 'checkbox'; cb.checked = E.sel.has(d.id); cb.dataset.id = d.id;
+    const txt = el('span', 'txt'); txt.append(el('div', 'n', d.nome), el('div', 'i', d.id));
+    const val = el('span', 'val' + (d.alerta && d.alerta.estado !== 'normal' ? ' ' + d.alerta.estado : ''),
+                   d.temperatura !== null ? n1(d.temperatura) + '°' : '--');
+    const dot = el('span', 'dot' + (d.online ? ' on' : '')); dot.title = d.online ? 'online' : 'offline';
+    lab.append(cb, chip, txt, val, dot); li.append(lab); ul.append(li);
+  }
+}
+async function carregarDispositivos() {
+  const lista = await (await fetch('/api/dispositivos')).json();
+  E.disp = lista;
+  for (const d of lista) if (!(d.id in E.cores)) E.cores[d.id] = CORES[Object.keys(E.cores).length % CORES.length];
+  if (!E.iniciado) {
+    const salvos = ler('sel', null);
+    const validos = (salvos || []).filter(id => lista.some(d => d.id === id));
+    (validos.length ? validos : lista.slice(0, 3).map(d => d.id)).forEach(id => E.sel.add(id));
+    E.iniciado = true;
+  }
+  renderLista();
+}
+function mudouSelecao() {
+  guardar('sel', [...E.sel]);
+  renderLista(); carregar(); carregarNav(); carregarHeat();
+}
+$('#lista').addEventListener('change', ev => {
+  const id = ev.target.dataset.id; if (!id) return;
+  ev.target.checked ? E.sel.add(id) : E.sel.delete(id);
+  mudouSelecao();
+});
+$('#todos').onclick = () => { E.disp.slice(0, 12).forEach(d => E.sel.add(d.id)); mudouSelecao(); };
+$('#nenhum').onclick = () => { E.sel.clear(); mudouSelecao(); };
+$('#busca').addEventListener('input', ev => { E.busca = ev.target.value; renderLista(); });
+$('#menu').onclick = () => $('#side').classList.toggle('aberta');
+
+/* ================= controles ================= */
+function aplicarPreset(h) {
+  const agora = Math.floor(Date.now() / 1000);
+  E.preset = h; E.seguindo = true; E.ate = agora;
+  E.de = h ? agora - h * 3600 : (E.totalMin !== null ? E.totalMin : agora - 86400);
+}
+$('#segPeriodo').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  aplicarPreset(Number(b.dataset.h));
+  atualizarRotulos(); carregar();
+  if (E.navMin === null || E.de < E.navMin) carregarNav(); else posicionarJanela();
+});
+$('#segUn').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  E.unidade = b.dataset.u;
+  document.querySelectorAll('#segUn button').forEach(x => x.classList.toggle('on', x === b));
+  carregar();
+});
+$('#segValor').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  E.valor = b.dataset.v; guardar('valor', E.valor);
+  document.querySelectorAll('#segValor button').forEach(x => x.classList.toggle('on', x === b));
+  desenhar();
+});
+$('#chkLim').checked = E.limites;
+$('#chkLim').addEventListener('change', ev => { E.limites = ev.target.checked; guardar('limites', E.limites); desenhar(); });
+$('#btnExp').onclick = () => { if (E.sel.size) location.href = '/api/historico.csv?' + params(); };
+document.querySelectorAll('#segValor button').forEach(x => x.classList.toggle('on', x.dataset.v === E.valor));
+
+/* ================= mapa de calor ================= */
+const HEAT_ESCALA = [[59,130,246],[34,211,238],[52,211,153],[251,191,36],[248,113,113]];
+function corHeat(f) {
+  f = Math.min(1, Math.max(0, f)) * (HEAT_ESCALA.length - 1);
+  const i = Math.min(Math.floor(f), HEAT_ESCALA.length - 2), k = f - i;
+  const a = HEAT_ESCALA[i], b = HEAT_ESCALA[i + 1];
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * k)).join(',')})`;
+}
+const HV = { vista: 'mon', modo: 'equip', dias: 30, eq: null, req: 0 };
+const VISTAS = { mon: 'viewMon', hist: 'viewHist', heat: 'viewHeat' };
+function trocarVista(v) {
+  if (!VISTAS[v]) v = 'mon';
+  HV.vista = v;
+  for (const k in VISTAS) {
+    $('#' + VISTAS[k]).hidden = k !== v;
+    $('.rail [data-v="' + k + '"]').classList.toggle('ativo', k === v);
+  }
+  $('.app').classList.toggle('sem-lista', v === 'mon');
+  $('#side').classList.remove('aberta');
+  try { history.replaceState(null, '', '#' + v); } catch (e) {}
+  if (v === 'mon') monAtualizar();
+  else if (v === 'heat') carregarHeat();
+  else { chart.resize(); navChart.resize(); posicionarJanela(); }
+}
+$('.rail').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-v]'); if (b && !b.disabled) trocarVista(b.dataset.v);
+});
+$('#menu2').onclick = () => $('#side').classList.toggle('aberta');
+
+/* ================= monitor e alertas ================= */
+const MON = { cards: {} };
+const ROT_EV = { alto: '🔴 Acima do máximo', baixo: '🔵 Abaixo do mínimo', normal: '✅ Normalizou',
+                 offline: '📡 Ficou offline', online: '📶 Voltou online' };
+const numOuNulo = t => (t.trim() === '' ? null : Number(t));
+const fmt1 = v => (v === null || v === undefined) ? '--' : Number(v).toFixed(1);
+try { const m = localStorage.getItem('painel.monper'); if (m) $('#monPer').value = JSON.parse(m); } catch (e) {}
+$('#monPer').addEventListener('change', ev => { guardar('monper', ev.target.value); monAtualizar(); });
+
+function monCriar(d) {
+  const c = el('div', 'mcard');
+  c.innerHTML = `
+    <h3><span class="nome"></span><span class="badge" hidden></span></h3>
+    <div class="id"></div><div class="temp"></div><div class="status"></div><div class="quando"></div>
+    <div class="stats"></div>
+    <div class="mc"><canvas></canvas></div>
+    <details class="cfg"><summary>⚙️ Alertas</summary>
+      <div class="grade">
+        <label>Mínimo (°C)<input type="number" step="0.1" class="mn"></label>
+        <label>Máximo (°C)<input type="number" step="0.1" class="mx"></label>
+        <label>Histerese (°C)<input type="number" step="0.1" min="0" class="hi"></label>
+        <label>Intervalo entre avisos (min)<input type="number" step="1" min="0" class="cd"></label>
+      </div>
+      <div class="acoes">
+        <label><input type="checkbox" class="at"> Ativo</label>
+        <button class="btn pri salvar">Salvar</button><a class="csv" href="#">Exportar CSV</a><span class="msg"></span>
+      </div></details>`;
+  $('#monCards').append(c);
+  const a = d.alerta;
+  c.querySelector('.mn').value = a.minimo ?? ''; c.querySelector('.mx').value = a.maximo ?? '';
+  c.querySelector('.hi').value = a.histerese; c.querySelector('.cd').value = Math.round(a.cooldown / 60);
+  c.querySelector('.at').checked = a.ativo;
+  const lim = (cor) => ({ data: [], borderColor: cor, borderDash: [6, 4], pointRadius: 0, borderWidth: 1 });
+  const grafico = new Chart(c.querySelector('canvas'), {
+    type: 'line',
+    data: { labels: [], datasets: [{ data: [], borderColor: '#60a5fa', borderWidth: 1.6, pointRadius: 0, tension: .25 },
+                                   lim('#f87171'), lim('#93c5fd')] },
+    options: { responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: { legend: { display: false } },
+      scales: { x: { ticks: { maxTicksLimit: 4, color: MUTED, font: { size: 10 } }, grid: { display: false }, border: { display: false } },
+                y: { ticks: { color: MUTED, font: { size: 10 } }, grid: { color: '#1c212c' }, border: { display: false } } } }
+  });
+  c.querySelector('.salvar').addEventListener('click', async () => {
+    const msg = c.querySelector('.msg'); msg.textContent = 'Salvando…'; msg.style.color = MUTED;
+    try {
+      const r = await fetch('/api/alertas/' + encodeURIComponent(d.id), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          minimo: numOuNulo(c.querySelector('.mn').value), maximo: numOuNulo(c.querySelector('.mx').value),
+          histerese: numOuNulo(c.querySelector('.hi').value) ?? 1,
+          cooldown: Math.round((numOuNulo(c.querySelector('.cd').value) ?? 10) * 60),
+          ativo: c.querySelector('.at').checked })
+      });
+      const j = await r.json();
+      msg.textContent = j.ok ? 'Salvo ✔' : (j.erro || 'Erro'); msg.style.color = j.ok ? 'var(--acc)' : 'var(--alto)';
+      if (j.ok) monAtualizar();
+    } catch (e) { msg.textContent = 'Falha de rede'; msg.style.color = 'var(--alto)'; }
+  });
+  return { c, grafico };
+}
+function rotHora(ts, horas) {
+  const d = new Date(ts * 1000), h = fHora(ts * 1000);
+  return horas > 24 ? `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${h}` : h;
+}
+async function monCard(d, horas) {
+  if (!MON.cards[d.id]) MON.cards[d.id] = monCriar(d);
+  const { c, grafico } = MON.cards[d.id], a = d.alerta;
+  c.querySelector('.nome').textContent = d.nome; c.querySelector('.id').textContent = d.id;
+  c.querySelector('.temp').textContent = d.temperatura !== null ? d.temperatura.toFixed(1) + ' °C' : '--';
+  const st = c.querySelector('.status');
+  st.textContent = d.online ? '● online' : '● offline'; st.className = 'status ' + (d.online ? 'on' : 'off');
+  c.querySelector('.quando').textContent = d.ultima_leitura ? 'Última leitura: ' + new Date(d.ultima_leitura * 1000).toLocaleString('pt-BR') : '';
+  c.classList.toggle('alto', a.estado === 'alto'); c.classList.toggle('baixo', a.estado === 'baixo');
+  c.classList.toggle('offline', !d.online);
+  const bd = c.querySelector('.badge');
+  bd.hidden = a.estado === 'normal'; bd.className = 'badge ' + a.estado; bd.textContent = a.estado === 'alto' ? 'ALTA' : 'BAIXA';
+  const h = await (await fetch(`/api/dispositivos/${encodeURIComponent(d.id)}/historico?horas=${horas}`)).json();
+  c.querySelector('.stats').textContent = `Mín ${fmt1(h.min)} °C · Máx ${fmt1(h.max)} °C · Média ${fmt1(h.media)} °C`;
+  const linha = v => v === null ? [] : h.pontos.map(() => v);
+  grafico.data.labels = h.pontos.map(p => rotHora(p.ts, horas));
+  grafico.data.datasets[0].data = h.pontos.map(p => p.temperatura);
+  grafico.data.datasets[1].data = linha(a.maximo); grafico.data.datasets[2].data = linha(a.minimo);
+  grafico.update('none');
+  c.querySelector('.csv').href = `/api/dispositivos/${encodeURIComponent(d.id)}/exportar.csv?horas=${horas}`;
+}
+async function monEventos() {
+  const lista = await (await fetch('/api/eventos?limite=30')).json();
+  const tb = $('#monEv'); tb.textContent = '';
+  if (!lista.length) { const td = tb.insertRow().insertCell(); td.colSpan = 4; td.textContent = 'Nenhum evento ainda.'; return; }
+  for (const e of lista) {
+    const tr = tb.insertRow();
+    tr.insertCell().textContent = new Date(e.ts * 1000).toLocaleString('pt-BR');
+    tr.insertCell().textContent = e.nome;
+    tr.insertCell().textContent = ROT_EV[e.tipo] || e.tipo;
+    tr.insertCell().textContent = e.temperatura !== null ? e.temperatura.toFixed(1) + ' °C' : '—';
+  }
+}
+let monOcupado = false;
+async function monAtualizar() {
+  if (HV.vista !== 'mon' || monOcupado) return;
+  monOcupado = true;
+  try {
+    const horas = $('#monPer').value;
+    const lista = await (await fetch('/api/dispositivos')).json();
+    if (lista.length) { const v = $('#monCards .mvazio'); if (v) v.remove(); }
+    await Promise.all(lista.map(d => monCard(d, horas)));
+    await monEventos();
+  } catch (e) { console.error(e); } finally { monOcupado = false; }
+}
+$('#monTeste').addEventListener('click', async () => {
+  const msg = $('#monMsg'); msg.textContent = 'Enviando…';
+  try {
+    const j = await (await fetch('/api/alertas/teste', { method: 'POST' })).json();
+    msg.textContent = j.ok ? 'Enviada ✔' : (j.configurado ? 'Falha ao enviar' : 'NTFY_TOPICO não configurado no servidor');
+  } catch (e) { msg.textContent = 'Falha de rede'; }
+  setTimeout(() => { msg.textContent = ''; }, 5000);
+});
+setInterval(monAtualizar, 5000);
+
+async function carregarHeat() {
+  if (HV.vista !== 'heat') return;
+  const meu = ++HV.req, box = $('#heat'), vz = $('#heatVazio');
+  const ids = [...E.sel];
+  const selEq = $('#heatEq'); selEq.textContent = '';
+  for (const id of ids) { const o = el('option', '', (E.disp.find(d => d.id === id) || { nome: id }).nome + ' · ' + id); o.value = id; selEq.append(o); }
+  if (!ids.includes(HV.eq)) HV.eq = ids[0] || null;
+  selEq.value = HV.eq || '';
+  $('#grpHeatEq').hidden = HV.modo !== 'dias';
+  if (!ids.length) { box.textContent = ''; vz.textContent = 'Selecione equipamentos na lista.'; return; }
+  const ate = Math.floor(Date.now() / 1000), de = ate - HV.dias * 86400;
+  const usar = HV.modo === 'dias' ? [HV.eq] : ids.slice(0, 12);
+  let j;
+  try {
+    j = await (await fetch('/api/historico?' + new URLSearchParams({ ids: usar.join(','), de, ate, unidade: 'hora' }))).json();
+  } catch (e) { vz.textContent = 'Falha ao carregar os dados.'; return; }
+  if (meu !== HV.req) return;
+  const nome = id => (j.series[id] && j.series[id].nome) || id;
+  // grade: linhas x 24 horas  -> soma/contagem
+  const linhas = [];
+  if (HV.modo === 'equip') {
+    for (const id of usar) {
+      const s = j.series[id]; if (!s) continue;
+      const soma = Array(24).fill(0), n = Array(24).fill(0);
+      for (const p of s.pontos) { const h = new Date(p[0] * 1000).getHours(); soma[h] += p[1]; n[h]++; }
+      linhas.push({ rot: nome(id), v: soma.map((x, h) => n[h] ? x / n[h] : null) });
+    }
+  } else {
+    const s = j.series[HV.eq], mapa = new Map();
+    if (s) for (const p of s.pontos) {
+      const d = new Date(p[0] * 1000), chave = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+      if (!mapa.has(chave)) mapa.set(chave, { rot: `${p2(d.getDate())}/${p2(d.getMonth() + 1)}`, v: Array(24).fill(null) });
+      mapa.get(chave).v[d.getHours()] = p[1];
+    }
+    [...mapa.keys()].sort((a, b) => a - b).forEach(k => linhas.push(mapa.get(k)));
+  }
+  const todos = linhas.flatMap(l => l.v).filter(v => v !== null);
+  box.textContent = '';
+  if (!todos.length) { vz.textContent = 'Sem dados neste período.'; return; }
+  vz.textContent = '';
+  const mn = Math.min(...todos), mx = Math.max(...todos), amp = (mx - mn) || 1;
+  $('#hMin').textContent = n1(mn); $('#hMax').textContent = n1(mx);
+  $('#heatSub').textContent = `Últimos ${HV.dias} dias · ${HV.modo === 'equip' ? 'média por hora do dia' : nome(HV.eq)}`;
+  box.style.gridTemplateColumns = `${HV.modo === 'equip' ? '150px' : '48px'} repeat(24, minmax(14px, 1fr))`;
+  box.append(el('div'));
+  for (let h = 0; h < 24; h++) box.append(el('div', 'hl top', h % (HV.modo === 'equip' ? 1 : 3) === 0 ? p2(h) : ''));
+  const mostrarNum = HV.modo === 'equip';
+  for (const l of linhas) {
+    box.append(el('div', 'hl eq', l.rot));
+    l.v.forEach((v, h) => {
+      const c = el('div', v === null ? 'c vz' : 'c', v !== null && mostrarNum ? Math.round(v) : '');
+      if (v !== null) { c.style.background = corHeat((v - mn) / amp); c.dataset.t = `${l.rot} · ${p2(h)}h|${n1(v)} °C`; }
+      box.append(c);
+    });
+  }
+}
+$('#heat').addEventListener('pointermove', ev => {
+  const c = ev.target.closest('.c'), tip = $('#tipH');
+  if (!c || !c.dataset.t) { tip.hidden = true; return; }
+  const [a, b] = c.dataset.t.split('|');
+  tip.textContent = ''; tip.append(el('div', 'th', a), el('b', 'tv', b)); tip.hidden = false;
+  const r = tip.parentElement.getBoundingClientRect();
+  tip.style.left = Math.min(ev.clientX - r.left + 14, r.width - tip.offsetWidth - 6) + 'px';
+  tip.style.top = Math.max(ev.clientY - r.top - tip.offsetHeight - 10, 4) + 'px';
+});
+$('#heat').addEventListener('pointerleave', () => { $('#tipH').hidden = true; });
+$('#segHeatModo').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  HV.modo = b.dataset.m;
+  document.querySelectorAll('#segHeatModo button').forEach(x => x.classList.toggle('on', x === b));
+  carregarHeat();
+});
+$('#segHeatPer').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  HV.dias = Number(b.dataset.d);
+  document.querySelectorAll('#segHeatPer button').forEach(x => x.classList.toggle('on', x === b));
+  carregarHeat();
+});
+$('#heatEq').addEventListener('change', ev => { HV.eq = ev.target.value; carregarHeat(); });
+
+/* ================= início e atualização ao vivo ================= */
+async function iniciar() {
+  try {
+    await carregarDispositivos();
+    const r = await (await fetch('/api/intervalo')).json();
+    E.totalMin = r.min;
+    aplicarPreset(24);
+    await Promise.all([carregar(), carregarNav()]);
+  } catch (e) { console.error(e); $('#vazio').textContent = 'Falha ao conectar ao servidor.'; }
+  let ciclos = 0;
+  setInterval(async () => {
+    try {
+      await carregarDispositivos();
+      if (E.seguindo && !arr) {
+        const agora = Math.floor(Date.now() / 1000), larg = E.ate - E.de;
+        E.ate = agora; E.de = E.preset === 0 && E.totalMin !== null ? E.totalMin : agora - larg;
+      }
+      if (!arr) await carregar();
+      if (ciclos % 4 === 3) carregarHeat();
+      if (++ciclos % 4 === 0 && !arr) await carregarNav();      // miniatura a cada ~1 min
+      else if (!arr) posicionarJanela();
+    } catch (e) { console.error(e); }
+  }, 15000);
+}
+trocarVista((location.hash || '').slice(1));
+iniciar();
+})();
+</script>
+</body>
+</html>

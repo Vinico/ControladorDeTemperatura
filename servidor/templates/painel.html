@@ -856,7 +856,7 @@ $('#monTeste').addEventListener('click', async () => {
   } catch (e) { msg.textContent = 'Falha de rede'; }
   setTimeout(() => { msg.textContent = ''; }, 5000);
 });
-setInterval(monAtualizar, 5000);
+setInterval(monAtualizar, 1000);
 
 async function carregarHeat() {
   if (HV.vista !== 'heat') return;

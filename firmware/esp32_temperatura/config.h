@@ -2,17 +2,17 @@
 
 // ====== EDITE AQUI ======
 // Wi-Fi (o ESP32 só funciona em redes 2,4 GHz)
-#define WIFI_SSID   "SUA_REDE"
-#define WIFI_PASS   "SUA_SENHA"
+#define WIFI_SSID   "viniciuszz"
+#define WIFI_PASS   "teste4321"
 
 // Endereço do servidor Python (IP do computador onde o servidor roda)
-#define SERVER_URL  "http://192.168.0.10:5000/api/leituras"
+#define SERVER_URL  "http://10.57.137.170:5000/api/leituras"
 
 // Deve ser igual à API_KEY do servidor
-#define API_KEY     "troque-esta-chave"
+#define API_KEY     "panela1"
 
 // Nome que aparece na página para este dispositivo
-#define NOME_LOCAL  "Sala de servidores"
+#define NOME_LOCAL  "Panela 1"
 
 // Intervalo entre leituras/envios (milissegundos)
 #define INTERVALO_MS 10000
